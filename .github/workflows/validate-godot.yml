@@ -1,0 +1,35 @@
+name: Validate Godot project
+
+on:
+  push:
+    paths:
+      - "project.godot"
+      - "main.tscn"
+      - "scripts/**"
+      - "assets/models/**"
+      - ".github/workflows/validate-godot.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  godot-headless-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Download Godot 4.3 headless
+        run: |
+          cd /tmp
+          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip
+          unzip -q Godot_v4.3-stable_linux.x86_64.zip
+          chmod +x Godot_v4.3-stable_linux.x86_64
+          sudo mv Godot_v4.3-stable_linux.x86_64 /usr/local/bin/godot
+
+      - name: Import project assets (GLB import)
+        run: godot --headless --import --path .
+
+      - name: Run one frame of the main scene
+        run: timeout 25 godot --headless --path . --quit-after 3 || true

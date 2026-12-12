@@ -12,6 +12,9 @@ const MonsterScript := preload("res://scripts/monster.gd")
 const JoystickScript := preload("res://scripts/virtual_joystick.gd")
 
 const MODEL_BRAIN := "res://assets/models/brain_stem.glb"
+const MODEL_CONDUCTOR := "res://assets/models/generated/conductor_monster.glb"
+const MODEL_PLATFORM_LANTERN := "res://assets/models/generated/platform_lantern.glb"
+const MODEL_BROKEN_TRAIN := "res://assets/models/generated/broken_train.glb"
 const MODEL_FIGURE := "res://assets/models/cesium_man.glb"
 const MODEL_LANTERN := "res://assets/models/lantern.glb"
 const MODEL_CAMERA := "res://assets/models/antique_camera.glb"
@@ -560,6 +563,24 @@ func _build_props() -> void:
 	body_fig.rotation_degrees = Vector3(-88.0, 20.0, 0.0)
 	_apply_material_deep(body_fig, _mat(Color(0.16, 0.14, 0.13), 0.95))
 
+	# Blender-generated platform lantern by the sealed door (emissive GLB),
+	# with a small warm light to match it.
+	_load_glb(MODEL_PLATFORM_LANTERN, Vector3(10.15, 0.0, 2.6), Vector3.ONE, 30.0)
+	var gen_lantern_light := OmniLight3D.new()
+	gen_lantern_light.position = Vector3(10.15, 0.95, 2.6)
+	gen_lantern_light.light_color = Color(1.0, 0.78, 0.45)
+	gen_lantern_light.light_energy = 0.7
+	gen_lantern_light.omni_range = 5.0
+	add_child(gen_lantern_light)
+
+	# Khronos BrainStem as a dormant organic mass on the north-east crates.
+	_load_glb(MODEL_BRAIN, Vector3(7.6, 0.85, -16.6), Vector3.ONE * 0.7, 40.0)
+
+	# Blender-generated broken locomotive far down the tracks: a cold
+	# silhouette you can see from the platform door. (The playable train
+	# at the station is built in _build_train.)
+	_load_glb(MODEL_BROKEN_TRAIN, Vector3(16.5, 0.0, -34.0), Vector3.ONE, 180.0)
+
 
 func _build_puzzle() -> void:
 	# Electrical panel on the north wall
@@ -676,20 +697,13 @@ func _build_monster() -> void:
 	visual.name = "Visual"
 	monster.add_child(visual)
 
-	# Humanoid body (darkened GLB figure) with the brain mass above it.
-	var figure := _load_glb(MODEL_FIGURE, Vector3.ZERO, Vector3.ONE * 1.02, 0.0)
-	monster.remove_child(figure)
-	visual.add_child(figure)
-	_apply_material_deep(figure, mat_dark_cloth)
-
-	var brain := _load_glb(MODEL_BRAIN, Vector3(0.0, 1.55, 0.0), Vector3.ONE * 1.15, 25.0)
-	monster.remove_child(brain)
-	visual.add_child(brain)
-
-	# Red eyes
-	var eye_mat := _mat(Color(1.0, 0.1, 0.08), 0.3, 0.0, Color(1.0, 0.08, 0.05), 3.0)
-	_sphere(visual, 0.045, Vector3(-0.11, 1.72, -0.24), eye_mat)
-	_sphere(visual, 0.045, Vector3(0.11, 1.72, -0.24), eye_mat)
+	# Blender-generated Conductor (conductor_monster.glb): tall hunched
+	# figure with long arms, cap, brass buttons and glowing red eyes baked
+	# into its own materials. The Khronos BrainStem model is kept nearby
+	# as a dormant mass on a crate for extra set dressing (see _build_props).
+	var conductor := _load_glb(MODEL_CONDUCTOR, Vector3.ZERO, Vector3.ONE * 1.0, 0.0)
+	monster.remove_child(conductor)
+	visual.add_child(conductor)
 
 	monster.call("bind_visual", visual)
 	monster.call("set_waypoints", [
