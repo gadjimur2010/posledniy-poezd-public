@@ -45,7 +45,7 @@ jobs:
           mkdir -p build/windows
           godot --headless --export-release "Windows Desktop" "$PWD/build/windows/posledniy-poezd.exe" --path .
           ls -lh build/windows/
-          cd build/windows && zip -r ../posledniy-poezd-windows.zip posledniy-poezd.exe
+          (cd build/windows && zip ../posledniy-poezd-windows.zip posledniy-poezd.exe)
           ls -lh build/
 
       - name: Upload Windows build artifact
