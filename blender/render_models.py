@@ -97,24 +97,12 @@ def render_one(glb_path, out_path, view_dir):
     bpy.context.scene.camera = cam
 
     scene = bpy.context.scene
-    # EEVEE next if available, otherwise Cycles
+    # CPU Cycles only: GitHub runners have no GPU/EGL, EEVEE aborts there.
     scene.render.engine = "CYCLES"
-    for eng in ("BLENDER_EEVEE_NEXT", "BLENDER_EEVEE"):
-        try:
-            scene.render.engine = eng
-            if scene.render.engine == eng:
-                break
-        except Exception:
-            pass
-    if scene.render.engine == "CYCLES":
-        scene.cycles.samples = 48
-        scene.cycles.use_denoising = True
-        scene.cycles.device = "CPU"
-    else:
-        try:
-            scene.eevee.taa_render_samples = 64
-        except Exception:
-            pass
+    scene.cycles.samples = 48
+    scene.cycles.use_denoising = True
+    scene.cycles.device = "CPU"
+    scene.cycles.max_bounces = 4
     scene.render.resolution_x = 920
     scene.render.resolution_y = 660
     scene.render.resolution_percentage = 100
