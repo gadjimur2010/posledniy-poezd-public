@@ -156,7 +156,7 @@ def tex_paper(rng, w, h, base=(0.72, 0.64, 0.47)):
     return arr
 
 
-def make_poster_eye():
+def make_poster_eye_img():
     rng = np.random.default_rng(11)
     w, h = 512, 768
     arr = tex_paper(rng, w, h, (0.68, 0.60, 0.44))
@@ -185,7 +185,7 @@ def make_poster_eye():
     return to_image("poster_eye", arr)
 
 
-def make_poster_train():
+def make_poster_train_img():
     rng = np.random.default_rng(23)
     w, h = 512, 768
     arr = canvas(w, h, (0.05, 0.07, 0.12))
@@ -220,7 +220,7 @@ def make_poster_train():
     return to_image("poster_train", arr)
 
 
-def make_poster_warning():
+def make_poster_warning_img():
     rng = np.random.default_rng(37)
     w, h = 512, 768
     arr = tex_paper(rng, w, h, (0.76, 0.62, 0.20))
@@ -243,7 +243,7 @@ def make_poster_warning():
     return to_image("poster_warning", arr)
 
 
-def make_train_side():
+def make_train_side_img():
     rng = np.random.default_rng(41)
     w, h = 1024, 256
     arr = canvas(w, h, (0.09, 0.17, 0.13))
@@ -282,7 +282,7 @@ def make_train_side():
     return to_image("train_side", arr)
 
 
-def make_screen():
+def make_screen_img():
     rng = np.random.default_rng(53)
     w, h = 512, 384
     arr = canvas(w, h, (0.02, 0.10, 0.05))
@@ -299,7 +299,7 @@ def make_screen():
     return to_image("ticket_screen", arr)
 
 
-def make_clock():
+def make_clock_img():
     rng = np.random.default_rng(67)
     w, h = 512, 512
     arr = tex_paper(rng, w, h, (0.80, 0.76, 0.66))
@@ -573,7 +573,7 @@ def build_ticket_machine(out):
     dark = plain_mat("MAT-machine_dark", (0.05, 0.05, 0.06), metallic=0.6, roughness=0.6)
     brass = plain_mat("MAT-brass", (0.72, 0.52, 0.22), metallic=1.0, roughness=0.3)
     red = plain_mat("MAT-btn_red", (0.55, 0.08, 0.07), roughness=0.4)
-    screen = tex_mat("MAT-screen", make_screen(), roughness=0.35, emission_strength=1.1)
+    screen = tex_mat("MAT-screen", make_screen_img(), roughness=0.35, emission_strength=1.1)
 
     body = add_box("GEO-body", (0.95, 0.55, 1.72), (0, 0, 0.98), metal, root)
     bevel(body, 0.03, 2)
@@ -636,8 +636,11 @@ def build_bench(out):
     export_glb(os.path.join(out, "bench_detailed.glb"))
 
 
-def build_poster(out, filename, img):
+def build_poster(out, filename, img_factory):
+    """img_factory is a callable invoked AFTER clear_scene(), so the image
+    it creates belongs to the current scene and is not wiped by the reset."""
     clear_scene()
+    img = img_factory()
     root = root_obj("Poster")
     frame = plain_mat("MAT-poster_frame", (0.16, 0.12, 0.09), roughness=0.85)
     mat = tex_mat("MAT-poster", img, roughness=0.9)
@@ -651,7 +654,7 @@ def build_poster(out, filename, img):
 def build_train_car(out):
     clear_scene()
     root = root_obj("TrainCar")
-    side = tex_mat("MAT-train_side", make_train_side(), metallic=0.55, roughness=0.5)
+    side = tex_mat("MAT-train_side", make_train_side_img(), metallic=0.55, roughness=0.5)
     green = tex_mat("MAT-train_green", generic_noise_tex("train_green", (0.08, 0.15, 0.11), 0.06, 8, 29), metallic=0.6, roughness=0.5)
     roof_m = plain_mat("MAT-roof", (0.06, 0.06, 0.07), metallic=0.5, roughness=0.6)
     black = plain_mat("MAT-iron", (0.07, 0.07, 0.08), metallic=1.0, roughness=0.55)
@@ -689,7 +692,7 @@ def build_clock(out):
     clear_scene()
     root = root_obj("WallClock")
     frame = plain_mat("MAT-clock_frame", (0.10, 0.10, 0.11), metallic=0.8, roughness=0.45)
-    face = tex_mat("MAT-clock_face", make_clock(), roughness=0.6)
+    face = tex_mat("MAT-clock_face", make_clock_img(), roughness=0.6)
     add_cyl("GEO-case", 0.62, 0.62, 0.12, (0, 0, 0), frame, root, rot=(math.radians(90), 0, 0), verts=32)
     add_plane_tex("GEO-face", (1.08, 1.08), (0, -0.07, 0), face, root, rot=(math.radians(90), 0, 0))
     export_glb(os.path.join(out, "wall_clock.glb"))
@@ -702,9 +705,9 @@ def main():
     build_ticket_machine(out)
     build_suitcase(out)
     build_bench(out)
-    build_poster(out, "poster_eye.glb", make_poster_eye())
-    build_poster(out, "poster_train.glb", make_poster_train())
-    build_poster(out, "poster_warning.glb", make_poster_warning())
+    build_poster(out, "poster_eye.glb", make_poster_eye_img)
+    build_poster(out, "poster_train.glb", make_poster_train_img)
+    build_poster(out, "poster_warning.glb", make_poster_warning_img)
     build_train_car(out)
     build_clock(out)
     print("ALL_MODELS_V2_DONE")

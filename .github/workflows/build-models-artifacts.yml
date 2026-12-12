@@ -30,8 +30,11 @@ jobs:
 
       - name: Generate GLB models in Blender (headless)
         run: |
-          blender -b --factory-startup --background --python blender/generate_models.py
-          blender -b --factory-startup --background --python blender/generate_models_v2.py
+          set -o pipefail
+          blender -b --factory-startup --background --python blender/generate_models.py 2>&1 | tee /tmp/blender_v1.log
+          grep -q "ALL_MODELS_DONE" /tmp/blender_v1.log
+          blender -b --factory-startup --background --python blender/generate_models_v2.py 2>&1 | tee /tmp/blender_v2.log
+          grep -q "ALL_MODELS_V2_DONE" /tmp/blender_v2.log
 
       - name: List generated files
         run: ls -lh assets/models/generated/
