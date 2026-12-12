@@ -1,0 +1,36 @@
+name: Build Blender GLB models
+
+on:
+  push:
+    paths:
+      - "blender/generate_models.py"
+      - ".github/workflows/build-models-artifacts.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  blender-models:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Blender
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq blender
+
+      - name: Generate GLB models in Blender (headless)
+        run: blender -b --factory-startup --background --python blender/generate_models.py
+
+      - name: List generated files
+        run: ls -lh assets/models/generated/
+
+      - name: Upload GLB artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: blender-glb-models
+          path: assets/models/generated/*.glb
+          if-no-files-found: error
