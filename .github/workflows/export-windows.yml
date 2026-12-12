@@ -1,0 +1,71 @@
+name: Export Windows build
+
+on:
+  push:
+    paths:
+      - "export_presets.cfg"
+      - "project.godot"
+      - "main.tscn"
+      - "scripts/**"
+      - "assets/models/**"
+      - ".github/workflows/export-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  export-windows:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Godot 4.3 and export templates
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq wget unzip zip
+          cd /tmp
+          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip
+          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
+          unzip -q Godot_v4.3-stable_linux.x86_64.zip
+          chmod +x Godot_v4.3-stable_linux.x86_64
+          sudo mv Godot_v4.3-stable_linux.x86_64 /usr/local/bin/godot
+          mkdir -p ~/.local/share/godot/export_templates/4.3.stable
+          unzip -q Godot_v4.3-stable_export_templates.tpz -d /tmp/godot_templates
+          mv /tmp/godot_templates/templates/* ~/.local/share/godot/export_templates/4.3.stable/
+          ls -lh ~/.local/share/godot/export_templates/4.3.stable/
+          godot --version
+
+      - name: Import project assets
+        run: godot --headless --import --path .
+
+      - name: Export Windows Desktop (.exe, PCK embedded)
+        run: |
+          mkdir -p build/windows
+          godot --headless --export-release "Windows Desktop" "$PWD/build/windows/posledniy-poezd.exe" --path .
+          ls -lh build/windows/
+          cd build/windows && zip -r ../posledniy-poezd-windows.zip posledniy-poezd.exe
+          ls -lh build/
+
+      - name: Upload Windows build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: posledniy-poezd-windows
+          path: |
+            build/windows/posledniy-poezd.exe
+            build/posledniy-poezd-windows.zip
+          if-no-files-found: error
+
+      - name: Commit Windows build back to the repository
+        continue-on-error: true
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add build/windows/posledniy-poezd.exe build/posledniy-poezd-windows.zip
+          if git diff --cached --quiet; then
+            echo "No changes to Windows build."
+          else
+            git commit -m "Godot CI: Windows build (.exe)"
+            git push || echo "Push rejected (file may exceed GitHub 100 MB limit) - use the Actions artifact instead."
+          fi
