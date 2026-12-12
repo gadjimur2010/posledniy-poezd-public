@@ -87,6 +87,11 @@ func is_sprinting() -> bool:
 	return _sprinting_flag
 
 
+func is_moving() -> bool:
+	var hv: Vector2 = Vector2(velocity.x, velocity.z)
+	return hv.length() > 0.6 and controls_enabled
+
+
 func health_norm() -> float:
 	return clampf(health / 100.0, 0.0, 1.0)
 

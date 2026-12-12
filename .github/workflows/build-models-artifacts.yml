@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - "blender/generate_models.py"
+      - "blender/generate_models_v2.py"
       - ".github/workflows/build-models-artifacts.yml"
   workflow_dispatch:
 
@@ -28,7 +29,9 @@ jobs:
           sudo ln -sf /opt/blender/blender /usr/local/bin/blender
 
       - name: Generate GLB models in Blender (headless)
-        run: blender -b --factory-startup --background --python blender/generate_models.py
+        run: |
+          blender -b --factory-startup --background --python blender/generate_models.py
+          blender -b --factory-startup --background --python blender/generate_models_v2.py
 
       - name: List generated files
         run: ls -lh assets/models/generated/

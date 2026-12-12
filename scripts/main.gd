@@ -10,11 +10,22 @@ extends Node3D
 const PlayerScript := preload("res://scripts/player.gd")
 const MonsterScript := preload("res://scripts/monster.gd")
 const JoystickScript := preload("res://scripts/virtual_joystick.gd")
+const CutsceneScript := preload("res://scripts/cutscene.gd")
 
 const MODEL_BRAIN := "res://assets/models/brain_stem.glb"
 const MODEL_CONDUCTOR := "res://assets/models/generated/conductor_monster.glb"
 const MODEL_PLATFORM_LANTERN := "res://assets/models/generated/platform_lantern.glb"
 const MODEL_BROKEN_TRAIN := "res://assets/models/generated/broken_train.glb"
+# --- v2: detailed textured Blender models ---
+const MODEL_CONDUCTOR_V2 := "res://assets/models/generated/conductor_v2.glb"
+const MODEL_TICKET_MACHINE := "res://assets/models/generated/ticket_machine.glb"
+const MODEL_SUITCASE := "res://assets/models/generated/suitcase.glb"
+const MODEL_BENCH_DETAIL := "res://assets/models/generated/bench_detailed.glb"
+const MODEL_POSTER_EYE := "res://assets/models/generated/poster_eye.glb"
+const MODEL_POSTER_TRAIN := "res://assets/models/generated/poster_train.glb"
+const MODEL_POSTER_WARNING := "res://assets/models/generated/poster_warning.glb"
+const MODEL_TRAIN_CAR := "res://assets/models/generated/train_car_textured.glb"
+const MODEL_CLOCK := "res://assets/models/generated/wall_clock.glb"
 const MODEL_FIGURE := "res://assets/models/cesium_man.glb"
 const MODEL_LANTERN := "res://assets/models/lantern.glb"
 const MODEL_CAMERA := "res://assets/models/antique_camera.glb"
@@ -58,6 +69,17 @@ var note_open_index: int = -1
 var note_open_timer: float = 0.0
 var hint_timer: float = 0.0
 var station_base_energy: float = 1.15
+# --- v2: director ---
+var director = null
+var audio: Node = null
+var scripted_events_done: Dictionary = {}
+var scare_cooldown: float = 0.0
+var intro_cutscene_done: bool = false
+var scream_timer: float = 0.0
+var scream_fired: bool = false
+var _footstep_acc: float = 0.0
+var train_whistle_timer: float = 0.0
+var discovered_areas: Dictionary = {}
 
 # --- pickup registries ---
 var fuse_visuals: Array = []
@@ -128,6 +150,14 @@ func _ready() -> void:
 			"title": "Последняя запись",
 			"text": "Если дверь на платформу открылась — беги к поезду и не оглядывайся.\n\nОн идёт за звуком шагов. Я слышу его уже за стеной.",
 		},
+		{
+			"title": "Билет №357",
+			"text": "Билет на последний поезд. Место 13.\n\nИмя пассажира вычеркнуто так сильно, что пробит картон. Под ним — другое имя. Твоё.",
+		},
+		{
+			"title": "Расписание",
+			"text": "03:07 — прибытие.\n03:07 — все поезда.\n03:07 — последняя запись.\n\nДальше в расписании пусто. Кондуктор сам дописал: «03:07 — ОН»",
+		},
 	]
 	for i in notes_data.size():
 		note_read_flags.append(false)
@@ -140,6 +170,8 @@ func _ready() -> void:
 	_build_puzzle()
 	_build_player()
 	_build_monster()
+	_build_director()
+	_build_triggers()
 	_build_ui()
 	_update_fuse_label()
 	set_objective("Найдите записку на столе перед вами и прочитайте её (E).")
@@ -298,6 +330,49 @@ func _build_materials() -> void:
 	mat_wall = _mat(Color(0.16, 0.16, 0.18), 0.95)
 	mat_wall_dark = _mat(Color(0.09, 0.09, 0.11), 0.95)
 	mat_floor = _mat(Color(0.12, 0.12, 0.13), 0.9)
+	# v2: procedural grime texture on the floor (noise + tile grid + stains)
+	var floor_img := Image.create(512, 512, false, Image.FORMAT_RGB8)
+	var frng := RandomNumberGenerator.new()
+	frng.seed = 12345
+	var tile := 64
+	for y in 512:
+		var ty: int = (y % (tile * 2)) / tile
+		for x in 512:
+			var tx: int = (x % (tile * 2)) / tile
+			var checker: float = 0.92 if (tx + ty) % 2 == 0 else 1.05
+			var n: float = 0.86 + frng.randf() * 0.28
+			var stain: float = 0.72 + 0.28 * sin(float(x) * 0.021 + float(y) * 0.017)
+			var v: float = checker * n * stain
+			if x % tile == 0 or y % tile == 0:
+				v *= 0.55
+			floor_img.set_pixel(x, y, Color(0.16 * v, 0.16 * v, 0.175 * v))
+	var floor_tex := ImageTexture.create_from_image(floor_img)
+	var floor_mat := StandardMaterial3D.new()
+	floor_mat.albedo_texture = floor_tex
+	floor_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	floor_mat.uv1_scale = Vector3(6.0, 9.0, 1.0)
+	floor_mat.roughness = 0.9
+	mat_floor = floor_mat
+	# v2: brick-ish plaster wall texture (rows of offset bricks, darkened)
+	var wall_img := Image.create(512, 512, false, Image.FORMAT_RGB8)
+	var wrng := RandomNumberGenerator.new()
+	wrng.seed = 777
+	for y in 512:
+		var row: int = y / 32
+		for x in 512:
+			var off: int = 32 if row % 2 == 0 else 0
+			var seg_dark: bool = ((x + off) % 64) < 3 or (y % 32) < 3
+			var n2: float = 0.84 + wrng.randf() * 0.32
+			var v2: float = n2 * (0.45 if seg_dark else 1.0)
+			var grime: float = 1.0 - 0.45 * clampf(float(y) / 512.0, 0.0, 1.0)
+			wall_img.set_pixel(x, y, Color(0.22 * v2 * grime, 0.21 * v2 * grime, 0.20 * v2 * grime))
+	var wall_tex := ImageTexture.create_from_image(wall_img)
+	var wall_mat := StandardMaterial3D.new()
+	wall_mat.albedo_texture = wall_tex
+	wall_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	wall_mat.uv1_scale = Vector3(5.0, 1.2, 1.0)
+	wall_mat.roughness = 0.95
+	mat_wall = wall_mat
 	mat_wood = _mat(Color(0.24, 0.16, 0.10), 0.85)
 	mat_wood_light = _mat(Color(0.36, 0.25, 0.15), 0.8)
 	mat_metal = _mat(Color(0.32, 0.34, 0.37), 0.45, 0.85)
@@ -498,23 +573,32 @@ func _build_train() -> void:
 	train_body.position = Vector3(16.5, 0.0, 0.0)
 	add_child(train_body)
 
-	_box(train_body, Vector3(3.1, 2.7, 18.0), Vector3(0.0, 2.05, 0.0), mat_train)
-	_box(train_body, Vector3(2.9, 0.45, 17.0), Vector3(0.0, 3.6, 0.0), mat_train_roof)
-	_box(train_body, Vector3(2.8, 0.6, 16.0), Vector3(0.0, 0.5, 0.0), mat_black)
-	_box(train_body, Vector3(3.2, 0.25, 18.2), Vector3(0.0, 3.35, 0.0), mat_brass)
-	# glowing windows on the platform side (-X)
-	for wz in [-7.5, -5.5, -3.5, 3.5, 5.5, 7.5]:
-		_box(train_body, Vector3(0.07, 0.95, 1.35), Vector3(-1.58, 2.45, wz), mat_window_warm)
-	# the open doorway the player must reach
+	# v2: textured passenger car (drawn warm windows, rivets, grime) as the
+	# main body. Falls back to the primitive-built car if the GLB is absent.
+	var car := _load_glb(MODEL_TRAIN_CAR, Vector3(0.0, 0.0, 0.5), Vector3.ONE, 0.0)
+	if car.get_child_count() > 0:
+		train_body.remove_child(car)
+		car.position = Vector3(0.0, 0.0, 0.5)
+		train_body.add_child(car)
+	else:
+		_box(train_body, Vector3(3.1, 2.7, 18.0), Vector3(0.0, 2.05, 0.0), mat_train)
+		_box(train_body, Vector3(2.9, 0.45, 17.0), Vector3(0.0, 3.6, 0.0), mat_train_roof)
+		_box(train_body, Vector3(2.8, 0.6, 16.0), Vector3(0.0, 0.5, 0.0), mat_black)
+		_box(train_body, Vector3(3.2, 0.25, 18.2), Vector3(0.0, 3.35, 0.0), mat_brass)
+		for wz in [-7.5, -5.5, -3.5, 3.5, 5.5, 7.5]:
+			_box(train_body, Vector3(0.07, 0.95, 1.35), Vector3(-1.58, 2.45, wz), mat_window_warm)
+		for wz in [-6.5, -3.0, 3.0, 6.5]:
+			for wx in [-1.35, 1.35]:
+				_cyl(train_body, 0.48, 0.48, 0.22, Vector3(wx, 0.48, wz), mat_black, Vector3(0.0, 0.0, 90.0), 18)
+
+	# the open doorway the player must reach (kept in code so the win
+	# trigger and the glowing door always line up with the platform gap)
 	_box(train_body, Vector3(0.08, 2.15, 1.35), Vector3(-1.60, 1.85, 0.0), mat_black)
 	_box(train_body, Vector3(0.06, 2.0, 1.15), Vector3(-1.63, 1.85, 0.0), mat_window_warm)
 	_box(train_body, Vector3(0.10, 2.3, 0.14), Vector3(-1.62, 1.85, -0.72), mat_brass)
 	_box(train_body, Vector3(0.10, 2.3, 0.14), Vector3(-1.62, 1.85, 0.72), mat_brass)
-	# wheels
-	for wz in [-6.5, -3.0, 3.0, 6.5]:
-		for wx in [-1.35, 1.35]:
-			_cyl(train_body, 0.48, 0.48, 0.22, Vector3(wx, 0.48, wz), mat_black, Vector3(0.0, 0.0, 90.0), 18)
-	# chimney + headlight
+
+	# locomotive front at the -Z end
 	_cyl(train_body, 0.22, 0.34, 0.9, Vector3(0.0, 4.15, -7.6), mat_black)
 	_sphere(train_body, 0.26, Vector3(0.0, 2.3, -9.05), mat_window_warm)
 	var headlight := SpotLight3D.new()
@@ -581,6 +665,29 @@ func _build_props() -> void:
 	# at the station is built in _build_train.)
 	_load_glb(MODEL_BROKEN_TRAIN, Vector3(16.5, 0.0, -34.0), Vector3.ONE, 180.0)
 
+	# --- v2: detailed textured Blender props ---
+	# Ticket machine with a glowing phosphor screen, against the west wall.
+	_load_glb(MODEL_TICKET_MACHINE, Vector3(-10.45, 0.0, 4.5), Vector3.ONE, 90.0)
+	var tm_light := OmniLight3D.new()
+	tm_light.position = Vector3(-10.0, 1.5, 4.5)
+	tm_light.light_color = Color(0.45, 1.0, 0.55)
+	tm_light.light_energy = 0.35
+	tm_light.omni_range = 2.6
+	add_child(tm_light)
+	# Leather suitcases: by the spawn table, by the panel, on benches.
+	_load_glb(MODEL_SUITCASE, Vector3(-6.2, 0.0, 9.2), Vector3.ONE, 35.0)
+	_load_glb(MODEL_SUITCASE, Vector3(5.2, 0.0, -17.2), Vector3.ONE, -70.0)
+	_load_glb(MODEL_SUITCASE, Vector3(-9.6, 0.62, 8.0), Vector3.ONE, 95.0)
+	# Detailed slatted benches in place of the plain ones near the spawn.
+	_load_glb(MODEL_BENCH_DETAIL, Vector3(-4.5, 0.0, 12.0), Vector3.ONE, -18.0)
+	_load_glb(MODEL_BENCH_DETAIL, Vector3(2.5, 0.0, -6.0), Vector3.ONE, 84.0)
+	# Horror posters on the west wall (replacing the plain colored boxes):
+	_load_glb(MODEL_POSTER_EYE, Vector3(-10.9, 1.15, -6.0), Vector3.ONE, 90.0)
+	_load_glb(MODEL_POSTER_TRAIN, Vector3(-10.9, 1.15, 2.0), Vector3.ONE, 90.0)
+	_load_glb(MODEL_POSTER_WARNING, Vector3(-10.9, 1.15, 10.0), Vector3.ONE, 90.0)
+	# Station clock frozen at 3:07 on the north wall (in the old clock's spot)
+	_load_glb(MODEL_CLOCK, Vector3(0.0, 3.6, -17.85), Vector3.ONE, 0.0)
+
 
 func _build_puzzle() -> void:
 	# Electrical panel on the north wall
@@ -614,6 +721,9 @@ func _build_puzzle() -> void:
 	_make_note(Vector3(-9.7, 0.68, -8.9), 1, -30.0)
 	_make_note(Vector3(6.05, 0.68, -16.7), 2, 55.0)
 	_make_note(Vector3(8.65, 0.98, 15.4), 3, -12.0)
+	# v2: ticket note by the machine, timetable by the eye poster
+	_make_note(Vector3(-10.2, 0.78, 5.3), 4, 65.0)
+	_make_note(Vector3(-10.7, 0.66, -4.2), 5, -48.0)
 
 
 func _make_fuse(pos: Vector3, idx: int) -> void:
@@ -697,13 +807,21 @@ func _build_monster() -> void:
 	visual.name = "Visual"
 	monster.add_child(visual)
 
-	# Blender-generated Conductor (conductor_monster.glb): tall hunched
-	# figure with long arms, cap, brass buttons and glowing red eyes baked
-	# into its own materials. The Khronos BrainStem model is kept nearby
-	# as a dormant mass on a crate for extra set dressing (see _build_props).
-	var conductor := _load_glb(MODEL_CONDUCTOR, Vector3.ZERO, Vector3.ONE * 1.0, 0.0)
+	# v2: detailed textured Conductor (conductor_v2.glb) — cloth texture,
+	# spine bumps, tattered coat, satchel, and a glowing hand lantern.
+	# Falls back to the v1 model if the new GLB is missing.
+	var conductor := _load_glb(MODEL_CONDUCTOR_V2, Vector3.ZERO, Vector3.ONE * 1.0, 0.0)
+	if conductor.get_child_count() == 0:
+		conductor = _load_glb(MODEL_CONDUCTOR, Vector3.ZERO, Vector3.ONE * 1.0, 0.0)
 	monster.remove_child(conductor)
 	visual.add_child(conductor)
+	# Flickering lantern light in his hand (front-right of the model).
+	var hand_light := OmniLight3D.new()
+	hand_light.position = Vector3(0.55, 1.5, -0.3)
+	hand_light.light_color = Color(1.0, 0.76, 0.42)
+	hand_light.light_energy = 0.9
+	hand_light.omni_range = 6.0
+	visual.add_child(hand_light)
 
 	monster.call("bind_visual", visual)
 	monster.call("set_waypoints", [
@@ -714,6 +832,207 @@ func _build_monster() -> void:
 		Vector3(0.0, 0.0, 0.0),
 	])
 	monster.set("target", player)
+
+
+# ------------------------------------------------------------------ director
+
+func _build_director() -> void:
+	audio = Node.new()
+	audio.name = "HorrorAudio"
+	add_child(audio)
+
+	director = Node.new()
+	director.set_script(CutsceneScript)
+	director.name = "CutsceneDirector"
+	add_child(director)
+	director.setup(player, player.camera)
+
+
+func _build_triggers() -> void:
+	_make_trigger("enter_machine_zone", Vector3(-9.4, 1.0, 4.5), 2.2, Callable(self, "_on_machine_zone")
+	)
+	_make_trigger("enter_eye_zone", Vector3(-9.2, 1.2, -6.0), 2.4, Callable(self, "_on_eye_zone"))
+	_make_trigger("enter_panel_zone", Vector3(6.0, 1.2, -16.2), 2.6, Callable(self, "_on_panel_zone"))
+	_make_trigger("enter_platform_zone", Vector3(11.8, 1.0, 0.0), 2.6, Callable(self, "_on_platform_zone"))
+
+
+func _make_trigger(event_name: String, pos: Vector3, radius: float, callback: Callable) -> void:
+	var area := _make_area(self, pos, radius)
+	area.body_entered.connect(func(body: Node3D) -> void:
+		if body.is_in_group("player"):
+			callback.call()
+	)
+	area.set_meta("event_id", event_name)
+
+
+func _once(event_name: String) -> bool:
+	if bool(scripted_events_done.get(event_name, false)):
+		return false
+	scripted_events_done[event_name] = true
+	return true
+
+
+func _on_machine_zone() -> void:
+	if not _once("machine_mini_scene"):
+		return
+	if director == null or not is_instance_valid(director) or bool(director.active):
+		return
+	play_siren_lights()
+	var steps: Array = [
+		{"type": "line", "who": "Вы", "text": "Экран автомата горит... «INSERT COIN». Монета на полке — как раз по размеру.", "dur": 4.5},
+		{"type": "call", "fn": Callable(self, "_machine_coin_play")},
+		{"type": "line", "who": "Автомат", "text": "БИП-БИП... БИЛЕТ 357. МЕСТО 13. ПОСАДКА ЗАКРЫТА.", "dur": 4.5},
+		{"type": "cam", "pos": Vector3(-8.6, 1.8, 4.5), "look": Vector3(-10.4, 1.4, 4.5), "dur": 2.5},
+		{"type": "line", "who": "Вы", "text": "Он печатает билет с вашим именем — и тут же его перечёркивает. Свет мигнул...", "dur": 4.5},
+	]
+	director.play_sequence(steps, Callable(self, "_after_machine_scene"))
+
+
+func _machine_coin_play() -> void:
+	play_ui_click()
+	station_base_energy = 0.35
+	if station_light != null:
+		station_light.light_energy = 0.2
+	show_hint("Автомат гудит... свет гаснет.", 3.0)
+
+
+func _after_machine_scene() -> void:
+	station_base_energy = 1.15
+	if station_light != null:
+		station_light.light_energy = 0.32
+	show_hint("Свет вернулся. Билет исчез с лотка.", 4.0)
+
+
+func _on_eye_zone() -> void:
+	if not _once("eye_stare"):
+		return
+	if director != null and bool(director.active):
+		return
+	play_siren_lights()
+	show_hint("Плакат с глазом... кажется, он моргнул.", 4.0)
+	scare_cooldown = 6.0
+
+
+func _on_panel_zone() -> void:
+	if player == null:
+		return
+	if fuses_found >= 3 and not power_restored:
+		restore_power()
+	elif fuses_found > 0 and not power_restored:
+		show_hint("Электрощит: не хватает предохранителей (%d из 3)." % fuses_found, 4.0)
+
+
+func _on_platform_zone() -> void:
+	if door_sealed:
+		return
+	if not _once("platform_whistle"):
+		return
+	play_train_whistle()
+	show_hint("Свисток поезда! Он ждёт только вас...", 4.0)
+
+
+func play_ui_click() -> void:
+	if audio == null:
+		return
+	var p := AudioStreamPlayer.new()
+	p.stream = _synth_tone(880.0, 0.12, 0.35)
+	p.volume_db = -8.0
+	audio.add_child(p)
+	p.play()
+	p.finished.connect(p.queue_free)
+
+
+func play_siren_lights() -> void:
+	station_base_energy = 0.3
+	if station_light != null:
+		station_light.light_energy = 0.25
+	scare_cooldown = 5.0
+	if player != null:
+		player.shake = maxf(float(player.shake), 0.3)
+
+
+func play_train_whistle() -> void:
+	if audio == null:
+		return
+	for freq in [659.0, 523.0]:
+		var p := AudioStreamPlayer.new()
+		p.stream = _synth_tone(freq, 0.9, 0.5)
+		p.volume_db = -10.0
+		audio.add_child(p)
+		p.play()
+		p.finished.connect(p.queue_free)
+
+
+func _synth_tone(freq: float, duration: float, volume: float) -> AudioStreamWAV:
+	var sample_rate: int = 22050
+	var count: int = int(sample_rate * duration)
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	for i in count:
+		var t: float = float(i) / float(sample_rate)
+		var env: float = exp(-4.0 * t / duration)
+		var s: float = sin(TAU * freq * t) * volume * env
+		var v: int = int(clampf(s, -1.0, 1.0) * 32767.0)
+		data.encode_s16(i * 2, v)
+	var stream := AudioStreamWAV.new()
+	stream.format = AudioStreamWAV.FORMAT_16_BITS
+	stream.mix_rate = sample_rate
+	stream.stereo = false
+	stream.data = data
+	return stream
+
+
+func play_footstep_sound() -> void:
+	if audio == null:
+		return
+	var p := AudioStreamPlayer.new()
+	p.stream = _synth_tone(140.0, 0.09, 0.22)
+	p.volume_db = -14.0
+	audio.add_child(p)
+	p.play()
+	p.finished.connect(p.queue_free)
+
+
+func _play_intro_cutscene() -> void:
+	if director == null or intro_cutscene_done:
+		return
+	intro_cutscene_done = true
+	var steps: Array = [
+		{"type": "line", "who": "03:07. Станция «Последний Поезд».", "text": "Вы просыпаетесь на скамейке. Голова раскалывается. Вокруг — никого. Часы на стене стоят: 3:07.", "dur": 5.0},
+		{"type": "cam", "pos": Vector3(-3.4, 2.4, 15.5), "look": Vector3(-5.0, 1.2, 10.0), "dur": 3.0},
+		{"type": "line", "who": "Вы", "text": "Последний поезд ещё стоит на путях... а дверь на платформу заперта. И что-то ходит в темноте.", "dur": 5.0},
+		{"type": "cam", "pos": Vector3(-8.5, 2.6, 13.0), "look": Vector3(10.0, 1.2, 0.0), "dur": 3.0},
+		{"type": "line", "who": "Вы", "text": "Надо прочитать записку на столе. Он слышит шаги. Он слышит всё.", "dur": 5.0},
+	]
+	director.play_sequence(steps, Callable(self, "_after_intro_cutscene"))
+
+
+func _after_intro_cutscene() -> void:
+	set_objective("Найдите записку на столе перед вами и прочитайте её (E).")
+	show_hint("Прочитайте записку на столе (E). Что-то уже ищет вас в темноте...", 5.0)
+
+
+func play_finale_cutscene() -> void:
+	if director == null:
+		return
+	won = false
+	win_pending = false
+	var steps: Array = [
+		{"type": "line", "who": "Кондуктор", "text": "Билет, пожалуйста.", "dur": 3.5},
+		{"type": "cam", "pos": Vector3(13.2, 2.0, 0.0), "look": Vector3(16.5, 1.8, 0.0), "dur": 2.5},
+		{"type": "line", "who": "Вы", "text": "Двери захлопнулись. Поезд тронулся. В окне — его фигура. Он машет рукой. Он всегда машет рукой.", "dur": 5.0},
+		{"type": "call", "fn": Callable(self, "_start_train_departure")},
+	]
+	director.play_sequence(steps, Callable(self, "_finale_finished"))
+
+
+func _start_train_departure() -> void:
+	train_departing = true
+	play_train_whistle()
+
+
+func _finale_finished() -> void:
+	_show_end(true)
 
 
 # ------------------------------------------------------------------ UI
@@ -1049,7 +1368,8 @@ func _on_start_pressed() -> void:
 		player.controls_enabled = true
 		player.set_physics_process(true)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-	show_hint("Прочитайте записку на столе (E). Что-то уже ищет вас в темноте...", 5.0)
+	show_hint("...", 1.0)
+	_play_intro_cutscene()
 
 
 func set_objective(text: String) -> void:
@@ -1092,6 +1412,7 @@ func _on_fuse_body_entered(body: Node3D, idx: int) -> void:
 	area.set_deferred("monitoring", false)
 	fuses_found += 1
 	_update_fuse_label()
+	play_ui_click()
 	wake_monster("Оно услышало, как вы взяли предохранитель.")
 	show_hint("Предохранитель найден: %d из 3" % fuses_found, 3.5)
 	if fuses_found >= 3 and not power_restored:
@@ -1111,6 +1432,7 @@ func _on_battery_body_entered(body: Node3D, idx: int) -> void:
 	area.set_deferred("monitoring", false)
 	if player != null:
 		player.add_battery(45.0)
+	play_ui_click()
 	show_hint("+45% батареи фонаря", 2.5)
 
 
@@ -1151,6 +1473,20 @@ func _door_distance() -> float:
 func _show_note(idx: int) -> void:
 	if idx < 0 or idx >= notes_data.size():
 		return
+	# v2: the first note triggers a mini cutscene with the monitor voice.
+	if idx == 0 and _once("first_note_scene") and director != null and not bool(director.active):
+		var data0: Dictionary = notes_data[0]
+		var steps0: Array = [
+			{"type": "line", "who": str(data0.get("title", "Записка")), "text": str(data0.get("text", "")).replace("\n\n", " "), "dur": 7.0},
+			{"type": "line", "who": "Голос из динамика", "text": "ПАССАЖИР 357... ТРИ ПРЕДОХРАНИТЕЛЯ. СВЕТ. ДВЕРЬ. ПОЕЗД. НЕ БЕГИ БЕЗ НУЖДЫ. ОН СЛЫШИТ.", "dur": 5.0},
+		]
+		director.play_sequence(steps0, Callable(self, "_after_first_note_scene"))
+		if not bool(note_read_flags[idx]):
+			note_read_flags[idx] = true
+			notes_read_count += 1
+		set_objective("Соберите 3 предохранителя (светится жёлтым) и отнесите их к электрощиту.")
+		wake_monster("Вы прочитали записку вслух — а он услышал.")
+		return
 	var data: Dictionary = notes_data[idx]
 	note_title_label.text = str(data.get("title", "Записка"))
 	note_body_label.text = str(data.get("text", ""))
@@ -1165,6 +1501,10 @@ func _show_note(idx: int) -> void:
 	elif idx == 2 and not power_restored:
 		set_objective("Найдите все 3 предохранителя, затем вернитесь к электрощиту.")
 	wake_monster("Вы прочитали записку вслух — а он услышал.")
+
+
+func _after_first_note_scene() -> void:
+	show_hint("Соберите 3 предохранителя. Он уже идёт на звук.", 4.0)
 
 
 func _hide_note() -> void:
@@ -1207,6 +1547,7 @@ func open_door() -> void:
 		monster.set("rage", true)
 	monster_awake = true
 	set_objective("Дверь открыта! Бегите к поезду — он идёт за вами!")
+	play_train_whistle()
 	show_hint("Дверь открыта! БЕГИТЕ К ПОЕЗДУ!", 5.0)
 
 
@@ -1224,12 +1565,10 @@ func _win_game() -> void:
 	if won or game_over:
 		return
 	won = true
-	win_pending = true
-	win_timer = 3.2
-	train_departing = true
 	if monster != null:
 		monster.set("active", false)
-	show_hint("Вы вскочили в поезд. Он трогается...", 4.0)
+	# v2: finale mini-cutscene (Conductor's line, train departure), then the end screen.
+	play_finale_cutscene()
 
 
 func _lose_game() -> void:
@@ -1247,7 +1586,7 @@ func _show_end(won_game: bool) -> void:
 	lose_pending = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	end_overlay.visible = true
-	var stats: String = "\n\nВремя: %s   •   Записок прочитано: %d / 4   •   Предохранителей: %d / 3" % [
+	var stats: String = "\n\nВремя: %s   •   Записок прочитано: %d / 6   •   Предохранителей: %d / 3" % [
 		_format_time(elapsed), notes_read_count, fuses_found]
 	if won_game:
 		end_title_label.text = "ВЫ УЕХАЛИ"
@@ -1282,6 +1621,29 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	if game_started and not game_over:
 		elapsed += delta
+
+	# --- v2: footsteps, heartbeat scream, ambient train whistle ---
+	scream_timer -= delta
+	train_whistle_timer -= delta
+	scare_cooldown = maxf(scare_cooldown - delta, 0.0)
+	if train_whistle_timer <= 0.0 and monster_awake and not won:
+		train_whistle_timer = randf_range(25.0, 45.0)
+		play_train_whistle()
+	if player != null and bool(player.controls_enabled) and game_started and not game_over:
+		var moving: bool = bool(player.is_moving())
+		if moving:
+			var step_interval: float = 0.32 if bool(player.is_sprinting()) else 0.48
+			_footstep_acc += delta
+			if _footstep_acc >= step_interval:
+				_footstep_acc = 0.0
+				play_footstep_sound()
+		if not scream_fired and monster_awake and float(player.health) < 55.0:
+			scream_fired = true
+			scream_timer = 1.2
+			play_train_whistle()
+			if player != null:
+				player.shake = maxf(float(player.shake), 0.45)
+			show_hint("Он совсем рядом!", 3.0)
 
 	# --- light flicker ---
 	var t: float = elapsed

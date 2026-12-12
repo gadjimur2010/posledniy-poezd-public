@@ -6,6 +6,7 @@ on:
       - "project.godot"
       - "main.tscn"
       - "scripts/**"
+      - "blender/**"
       - "assets/models/**"
       - ".github/workflows/validate-godot.yml"
   workflow_dispatch:

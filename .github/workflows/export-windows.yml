@@ -7,6 +7,7 @@ on:
       - "project.godot"
       - "main.tscn"
       - "scripts/**"
+      - "blender/**"
       - "assets/models/**"
       - ".github/workflows/export-windows.yml"
   workflow_dispatch:
